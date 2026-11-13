@@ -5,8 +5,6 @@ import importlib
 import math
 import os
 import random
-import re
-from pathlib import Path
 import unittest
 from decimal import Decimal, localcontext, ROUND_DOWN
 
@@ -223,17 +221,22 @@ class PythonFloats(unittest.TestCase):
 
 class CompleteFloatAPI(unittest.TestCase):
     def test_trait_surface_is_exposed(self):
-        source = (Path(__file__).parents[1] / "src/domains/float.rs").read_text()
-        for cls, traits in [(Float, ["FloatLike", "SingleFloat", "RealLike", "Real"]),
-                            (ComplexFloat, ["FloatLike", "SingleFloat", "Real"])]:
-            for trait in traits:
-                body = source.split(f"pub trait {trait}:", 1)[1].split("\n}", 1)[0]
-                for name in re.findall(r"    fn (\w+)", body):
-                    # These Rust trait methods are not part of the Python API.
-                    if name in {"real_cmp", "needs_rescaling", "copy_sign"}:
-                        continue
-                    with self.subTest(cls=cls.__name__, trait=trait, method=name):
-                        self.assertTrue(callable(getattr(cls, name, None)))
+        # Pin the Python contract independently of Rust trait names and Rust-only helpers.
+        shared = (
+            "set_from", "mul_add", "neg", "zero", "nan", "new_zero", "one", "new_one",
+            "pow", "inv", "from_usize", "from_i64", "get_precision", "with_precision",
+            "get_epsilon", "fixed_precision", "sample_unit", "is_fully_zero",
+            "is_zero", "is_one", "is_finite", "from_rational",
+            "pi", "e", "euler", "phi", "i", "conj", "conjugate", "norm", "hypot",
+            "log1p", "sqrt", "log", "exp", "sin", "cos", "tan", "asin", "acos",
+            "atan", "atan2", "sinh", "cosh", "tanh", "sech", "csch", "asinh",
+            "acosh", "atanh", "powf",
+        )
+        real_only = ("to_usize_clamped", "to_f64", "round_to_nearest_integer")
+        for cls, methods in [(Float, shared + real_only), (ComplexFloat, shared)]:
+            for name in methods:
+                with self.subTest(cls=cls.__name__, method=name):
+                    self.assertTrue(callable(getattr(cls, name, None)))
 
     def test_constants_have_requested_accuracy(self):
         values = {

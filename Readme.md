@@ -62,7 +62,7 @@ Subtracting nearly equal numbers can erase much of their accuracy.
 Numerica tracks an estimate of how many digits remain:
 
 ```rust
-use numerica::domains::float::{ErrorPropagatingFloat, Float, FloatLike, Real};
+use numerica::domains::float::{ErrorPropagatingFloat, Float, Numeric, ElementaryFunctions};
 
 let a = ErrorPropagatingFloat::new(Float::parse("1e-50", Some(200)).unwrap(), 60.);
 let result = (a.exp() - a.one()) / a;
@@ -82,7 +82,7 @@ finds the value and all three first derivatives of $1/(xyz)$:
 ```rust
 use numerica::{
     create_hyperdual_single_derivative,
-    domains::{float::FloatLike, rational::Rational},
+    domains::{float::Numeric, rational::Rational},
 };
 
 create_hyperdual_single_derivative!(Dual, 3);
