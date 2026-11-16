@@ -2,6 +2,7 @@
 
 use super::{Complex, ElementaryFunctions, Float, Numeric, RealScalar, Scalar};
 use crate::domains::{integer::Integer, rational::Rational};
+use crate::printer::{NumberState, mathml};
 use numpy::Complex64;
 use pyo3::{
     Borrowed, Bound, FromPyObject, IntoPyObject, IntoPyObjectExt, Py, PyAny, PyErr, PyRef,
@@ -401,6 +402,20 @@ fn display_float(py: Python<'_>, value: &Float, roundtrip: bool) -> PyResult<Str
     };
     Ok(format!("{mantissa}{exponent}"))
 }
+
+// Use the same decimal digits as str(), including for values outside binary64.
+fn mathml_float(py: Python<'_>, value: &Float) -> PyResult<String> {
+    let mut fragment = String::new();
+    NumberState::default()
+        .write_mathml(&display_float(py, value, false)?, &mut fragment)
+        .expect("writing to a String cannot fail");
+    Ok(fragment)
+}
+
+fn mathml_html(fragment: &str) -> String {
+    mathml::python::sized_html(mathml::document(fragment), None)
+}
+
 fn latex_float(py: Python<'_>, value: &Float) -> PyResult<String> {
     // Reuse the decimal display so rich output never rounds through binary64
     // or Python's global decimal context.
@@ -510,6 +525,11 @@ impl PythonFloat {
     /// 53 bits. The rational is rounded directly without conversion through a
     /// native float. A zero denominator raises ZeroDivisionError.
     ///
+    /// Examples
+    /// --------
+    /// >>> Float.from_ratio(1, 8, precision=100).to_decimal()
+    /// Decimal('0.125')
+    ///
     /// Parameters
     /// ----------
     /// numerator : int
@@ -524,11 +544,6 @@ impl PythonFloat {
     ///     Positive decimal working precision, converted to ceil(decimal_digits *
     ///     log2(10)) bits. Mutually exclusive with precision. If neither option is
     ///     supplied, use 53 bits.
-    ///
-    /// Examples
-    /// --------
-    /// >>> Float.from_ratio(1, 8, precision=100).to_decimal()
-    /// Decimal('0.125')
     #[staticmethod]
     #[pyo3(signature = (numerator, denominator, *, precision=None, decimal_digits=None))]
     fn from_ratio(
@@ -608,17 +623,17 @@ impl PythonFloat {
     /// signed zero, NaN and infinity. Zero digits raises ValueError; negative or
     /// out-of-range integer digits raise OverflowError.
     ///
+    /// Examples
+    /// --------
+    /// >>> Float.from_ratio(1, 3, precision=100).to_decimal(digits=5)
+    /// Decimal('0.33333')
+    ///
     /// Parameters
     /// ----------
     /// digits : int, optional
     ///     Positive number of significant decimal digits per converted value.
     ///     Omitted or None converts the stored binary value exactly; otherwise
     ///     round half-even.
-    ///
-    /// Examples
-    /// --------
-    /// >>> Float.from_ratio(1, 3, precision=100).to_decimal(digits=5)
-    /// Decimal('0.33333')
     #[pyo3(signature = (digits=None))]
     fn to_decimal(&self, py: Python<'_>, digits: Option<u32>) -> PyResult<PythonDecimal> {
         Ok(PythonDecimal(to_decimal(py, &self.0, digits)?.unbind()))
@@ -662,9 +677,9 @@ impl PythonFloat {
     fn __str__(&self, py: Python<'_>) -> PyResult<String> {
         display_float(py, &self.0, false)
     }
-    /// Return HTML with the same significant digits as str(self).
+    /// Return native MathML with the same significant digits as str(self).
     fn _repr_html_(&self, py: Python<'_>) -> PyResult<String> {
-        Ok(format!("<pre>{}</pre>", self.__str__(py)?))
+        Ok(mathml_html(&mathml_float(py, &self.0)?))
     }
     /// Return LaTeX with the same significant digits as str(self), using powers of ten for scientific notation.
     fn _repr_latex_(&self, py: Python<'_>) -> PyResult<String> {
@@ -1451,17 +1466,17 @@ impl PythonComplexFloat {
     /// decimal digits, using round-half-even. Conversion is independent of
     /// Python's global decimal context and preserves signed zero and special values.
     ///
+    /// Examples
+    /// --------
+    /// >>> ComplexFloat("1.25", "-2.5").to_decimal_tuple()
+    /// (Decimal('1.25'), Decimal('-2.5'))
+    ///
     /// Parameters
     /// ----------
     /// digits : int, optional
     ///     Positive number of significant decimal digits per converted value.
     ///     Omitted or None converts the stored binary value exactly; otherwise
     ///     round half-even.
-    ///
-    /// Examples
-    /// --------
-    /// >>> ComplexFloat("1.25", "-2.5").to_decimal_tuple()
-    /// (Decimal('1.25'), Decimal('-2.5'))
     #[pyo3(signature = (digits=None))]
     fn to_decimal_tuple(
         &self,
@@ -1498,9 +1513,22 @@ impl PythonComplexFloat {
             if im.starts_with('-') { "" } else { "+" }
         ))
     }
-    /// Return HTML with the same significant digits as str(self).
+    /// Return native MathML with the same significant digits as str(self).
     fn _repr_html_(&self, py: Python<'_>) -> PyResult<String> {
-        Ok(format!("<pre>{}</pre>", self.__str__(py)?))
+        let Complex { re, im } = &self.0;
+        if im.is_zero() {
+            return Ok(mathml_html(&mathml_float(py, re)?));
+        }
+        let real = (!re.is_zero()).then(|| mathml_float(py, re)).transpose()?;
+        let magnitude = im.norm();
+        let coefficient = (!magnitude.is_one())
+            .then(|| mathml_float(py, &magnitude))
+            .transpose()?;
+        Ok(mathml_html(&mathml::complex(
+            real.as_deref(),
+            im.is_negative(),
+            coefficient.as_deref(),
+        )))
     }
     /// Return LaTeX preserving each component's displayed precision, using i for the imaginary unit.
     fn _repr_latex_(&self, py: Python<'_>) -> PyResult<String> {
@@ -1985,6 +2013,11 @@ impl PythonComplexFloat {
     /// 53 bits. The rational is rounded directly without conversion through a
     /// native float. A zero denominator raises ZeroDivisionError.
     ///
+    /// Examples
+    /// --------
+    /// >>> Float.from_ratio(1, 8, precision=100).to_decimal()
+    /// Decimal('0.125')
+    ///
     /// Parameters
     /// ----------
     /// numerator : int
@@ -2000,11 +2033,6 @@ impl PythonComplexFloat {
     ///     Positive decimal working precision, converted to ceil(decimal_digits *
     ///     log2(10)) bits. Mutually exclusive with precision. If neither option is
     ///     supplied, use 53 bits. Applies to both components.
-    ///
-    /// Examples
-    /// --------
-    /// >>> Float.from_ratio(1, 8, precision=100).to_decimal()
-    /// Decimal('0.125')
     #[staticmethod]
     #[pyo3(signature = (numerator, denominator, *, precision=None, decimal_digits=None))]
     fn from_ratio(

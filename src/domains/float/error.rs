@@ -1785,8 +1785,8 @@ mod hypot_tests {
 mod coefficient_error_tests {
     use super::*;
     use crate::{
-        domains::{SelfRing, float::Complex},
-        printer::{PrintOptions, PrintState},
+        domains::float::Complex,
+        printer::legacy::{PrintOptions, PrintState},
     };
 
     #[test]
@@ -2329,7 +2329,8 @@ mod coefficient_error_tests {
         let mut opts = PrintOptions::new();
         opts.print_precision = true;
         let mut output = String::new();
-        z.format(&opts, PrintState::new(), &mut output).unwrap();
+        opts.write_value(&z, PrintState::new(), &mut output)
+            .unwrap();
         assert!(output.contains("0.``6.00"), "{output}");
     }
 }
