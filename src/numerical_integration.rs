@@ -7,6 +7,9 @@
 //! To use multichanneling methods, a [DiscreteGrid] can be used, which contains multiple
 //! [Grid]s that approximate different channels.
 //!
+//! For smooth integrands in few dimensions, [cubature::AdaptiveCubature] gives a deterministic
+//! result to a requested accuracy.
+//!
 //! # Examples
 //!
 //! ```
@@ -42,6 +45,8 @@
 use rand::{Rng, RngCore, SeedableRng};
 
 use crate::domains::float::{Constructible, Real, RealLike};
+
+pub mod cubature;
 
 /// Keep track of statistical quantities, such as the average,
 /// the error and the chi-squared of samples added over multiple
