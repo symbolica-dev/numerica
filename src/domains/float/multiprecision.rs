@@ -17,7 +17,7 @@ use crate::domains::{
     backend::float::{
         Assign, Constant, MultiPrecisionFloat, MultiPrecisionFloatInteger,
         MultiPrecisionFloatMagnitude, MultiPrecisionFloatRational, MultiPrecisionFloatRounding,
-        Pow, RoundingDirection,
+        MultiPrecisionFloatUnary, Pow, RoundingDirection,
     },
     integer::Integer,
     rational::Rational,
@@ -1063,11 +1063,21 @@ impl RealScalar for Float {
     }
 
     fn to_usize_clamped(&self) -> usize {
-        self.0
-            .to_integer()
-            .unwrap()
-            .to_usize()
-            .unwrap_or(usize::MAX)
+        // Truncate toward zero like `f64 as usize` and `DoubleFloat`: NaN and
+        // negative values give 0, values beyond the range `usize::MAX`.
+        if self.0.is_nan() || self.0.is_sign_negative() {
+            return 0;
+        }
+        match self.0.get_exp() {
+            None if self.0.is_zero() => 0,
+            None => usize::MAX,
+            Some(e) if e <= 0 => 0,
+            Some(e) if e > usize::BITS as i32 => usize::MAX,
+            Some(_) => {
+                let (num, den) = self.0.to_integer_ratio().unwrap();
+                (num / den).to_usize().unwrap_or(usize::MAX)
+            }
+        }
     }
 
     fn to_f64(&self) -> f64 {
@@ -1183,7 +1193,7 @@ impl ElementaryFunctions for Float {
 
     #[inline(always)]
     fn sqrt(&self) -> Self {
-        MultiPrecisionFloat::with_val(self.prec() + 1, self.0.sqrt_ref()).into()
+        self.0.sqrt_at_prec(self.prec() + 1).into()
     }
 
     #[inline(always)]
@@ -1192,11 +1202,9 @@ impl ElementaryFunctions for Float {
         if let Some(e) = self.0.get_exp()
             && !(0..2).contains(&e)
         {
-            MultiPrecisionFloat::with_val(
-                self.0.prec() + e.unsigned_abs().ilog2() + 1,
-                self.0.ln_ref(),
-            )
-            .into()
+            self.0
+                .ln_at_prec(self.0.prec() + e.unsigned_abs().ilog2() + 1)
+                .into()
         } else {
             self.0.clone().ln().into()
         }
@@ -1206,11 +1214,9 @@ impl ElementaryFunctions for Float {
     fn exp(&self) -> Self {
         if let Some(e) = self.0.get_exp() {
             // Exp grows in precision when e < 0
-            MultiPrecisionFloat::with_val(
-                1.max(self.0.prec() as i32 - e + 1) as u32,
-                self.0.exp_ref(),
-            )
-            .into()
+            self.0
+                .exp_at_prec(1.max(self.0.prec() as i32 - e + 1) as u32)
+                .into()
         } else {
             self.0.clone().exp().into()
         }
@@ -1297,11 +1303,10 @@ impl ElementaryFunctions for Float {
         if let Some(e) = self.0.get_exp()
             && e > 0
         {
-            return MultiPrecisionFloat::with_val(
-                self.0.prec() + 3 * e.unsigned_abs() + 1,
-                self.0.tanh_ref(),
-            )
-            .into();
+            return self
+                .0
+                .tanh_at_prec(self.0.prec() + 3 * e.unsigned_abs() + 1)
+                .into();
         }
 
         self.0.clone().tanh().into()
@@ -1324,27 +1329,27 @@ impl ElementaryFunctions for Float {
 
     #[inline]
     fn powf(&self, e: &Self) -> Self {
-        let mut c = self.0.clone();
+        let mut prec = self.0.prec();
         if let Some(exp) = e.0.get_exp()
             && let Some(eb) = self.0.get_exp()
         {
             // eb is (over)estimate of ln(self)
             // TODO: prevent taking the wrong branch when self = 1
-            if eb == 0 {
-                c.set_prec(1.max((self.0.prec() as i32 - exp + 1) as u32));
+            prec = if eb == 0 {
+                1.max(self.0.prec() as i32 - exp + 1) as u32
             } else {
-                c.set_prec(
-                    1.max(
-                        (self.0.prec() as i32)
-                            .min((e.0.prec() as i32) + eb.unsigned_abs().ilog2() as i32)
-                            - exp
-                            + 1,
-                    ) as u32,
-                );
-            }
+                1.max(
+                    (self.0.prec() as i32)
+                        .min((e.0.prec() as i32) + eb.unsigned_abs().ilog2() as i32)
+                        - exp
+                        + 1,
+                ) as u32
+            };
         }
 
-        c.pow(&e.0).into()
+        // Round only the result to `prec`: an error in the base is amplified
+        // by `|e|`, so rounding the base to `prec` first would lose `exp` bits.
+        MultiPrecisionFloat::with_val(prec, Pow::pow(&self.0, &e.0)).into()
     }
 }
 

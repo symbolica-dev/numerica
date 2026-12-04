@@ -229,11 +229,22 @@ mod implementation {
             f
         }
 
+        /// Truncate a finite `f64` toward zero, exactly. `None` for NaN and
+        /// infinities.
         #[inline]
         pub fn from_f64(f: f64) -> Option<Self> {
-            f.is_finite()
-                .then(|| f.trunc().to_string().parse::<Self>().ok())
-                .flatten()
+            if !f.is_finite() {
+                return None;
+            }
+            // `as` truncates exactly below 2^63. Larger doubles are integers
+            // `significand * 2^exponent` with `exponent >= 11`.
+            if f.abs() < 2f64.powi(63) {
+                return Some(Self::from(f as i64));
+            }
+            let bits = f.to_bits();
+            let exponent = ((bits >> 52) & 0x7ff) - 1075;
+            let magnitude = Self::from((bits & ((1 << 52) - 1)) | (1 << 52)) << exponent;
+            Some(if f < 0. { -magnitude } else { magnitude })
         }
 
         #[inline]
@@ -366,9 +377,10 @@ mod implementation {
             }
             #[cfg(feature = "integer-malachite")]
             {
-                let q = self.0.clone() / rhs.0.clone();
-                let r = self.0.clone() - q.clone() * rhs.0.clone();
-                return (Self(q), Self(r));
+                use malachite_base::num::arithmetic::traits::DivRem;
+
+                let (q, r) = self.as_raw().div_rem(rhs.as_raw());
+                (Self::from_raw(q), Self::from_raw(r))
             }
         }
 
@@ -391,10 +403,9 @@ mod implementation {
             }
             #[cfg(feature = "integer-malachite")]
             {
-                let numerator = self.0;
-                let quotient = numerator.clone() / rhs.0.clone();
-                remainder.0 = numerator - quotient.clone() * rhs.0.clone();
-                self.0 = quotient;
+                use malachite_base::num::arithmetic::traits::DivAssignRem;
+
+                remainder.0 = self.0.div_assign_rem(rhs.as_raw());
             }
             self
         }
@@ -1650,6 +1661,9 @@ mod implementation {
                     assert_eq!(remainder, expected.1);
                     assert_eq!(&quotient * divisor + &remainder, numerator);
                     assert!(remainder.as_abs() < divisor.as_abs());
+                    assert!(
+                        remainder.is_zero() || remainder.is_negative() == numerator.is_negative()
+                    );
                 }
             }
         }
