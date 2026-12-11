@@ -25,6 +25,7 @@ use rand::Rng;
 use rayon::prelude::*;
 
 use crate::{
+    arith,
     domains::{
         Field, InternalOrdering, Ring, RingPrinter, SelfRing,
         integer::{Integer, IntegerRing},
@@ -1505,10 +1506,7 @@ impl<F: Ring> Mul<&SparseMatrix<F>> for &SparseMatrix<F> {
                     let rhs_col = rhs.col_idcs[rhs_idx];
                     let rhs_val = &rhs.values[rhs_idx];
 
-                    row_acc[rhs_col as usize] = self.field.add(
-                        &row_acc[rhs_col as usize],
-                        &self.field.mul(lhs_val, rhs_val),
-                    );
+                    arith!(self.field, row_acc[rhs_col as usize] += lhs_val * rhs_val);
                 }
             }
 
@@ -2511,7 +2509,7 @@ impl<F: Field> SparseRowReducer<F> {
         field: &F,
     ) {
         for (val, col) in values.iter().zip(col_idcs.iter()) {
-            x[*col as usize] = field.add(&field.mul(beta, &val), &x[*col as usize]);
+            arith!(field, x[*col as usize] += beta * val);
         }
     }
 
@@ -2535,7 +2533,7 @@ impl<F: Field> SparseRowReducer<F> {
         heap: &mut BinaryHeap<Reverse<u32>>,
     ) {
         for (val, col) in values.iter().zip(col_idcs.iter()) {
-            x[*col as usize] = field.add(&field.mul(beta, val), &x[*col as usize]);
+            arith!(field, x[*col as usize] += beta * val);
             if !touched[*col as usize] {
                 touched[*col as usize] = true;
                 heap.push(Reverse(*col));
@@ -2563,7 +2561,7 @@ impl<F: Field> SparseRowReducer<F> {
         list: &mut Vec<u32>,
     ) {
         for (val, col) in values.iter().zip(col_idcs.iter()) {
-            x[*col as usize] = field.add(&field.mul(beta, val), &x[*col as usize]);
+            arith!(field, x[*col as usize] += beta * val);
             if !touched[*col as usize] {
                 touched[*col as usize] = true;
                 list.push(*col);
@@ -3321,7 +3319,7 @@ mod tests {
                         let other = rows[rng.random_range(0..rows.len())].clone();
                         let factor = field.to_element(rng.random_range(1..13));
                         for (d, o) in dense.iter_mut().zip(&other) {
-                            *d = field.add(&*d, &field.mul(&factor, o));
+                            crate::arith!(field, *d += &factor * o);
                         }
                     }
                 } else {
@@ -3475,7 +3473,7 @@ mod tests {
                 if let Some(p) = self.pivots[col] {
                     let factor = x[col];
                     for (c, v) in &self.u[p as usize] {
-                        x[*c as usize] = f.sub(&x[*c as usize], &f.mul(&factor, v));
+                        crate::arith!(f, x[*c as usize] -= &factor * v);
                     }
                     assert!(f.is_zero(&x[col]));
                     l_row.push((p, factor));
@@ -3528,7 +3526,7 @@ mod tests {
                     if let Some(q) = new_pivots[j] {
                         let factor: El = x[j];
                         for (c, v) in &new_u[q as usize] {
-                            x[*c as usize] = f.sub(&x[*c as usize], &f.mul(&factor, v));
+                            crate::arith!(f, x[*c as usize] -= &factor * v);
                         }
                     }
                 }
@@ -3570,7 +3568,7 @@ mod tests {
                     let other = &rows[rng.random_range(0..rows.len())];
                     let factor = field.to_element(rng.random_range(1..field.get_prime()));
                     for (c, v) in other {
-                        dense[*c as usize] = field.add(&dense[*c as usize], &field.mul(&factor, v));
+                        crate::arith!(field, dense[*c as usize] += &factor * v);
                     }
                 }
             } else {
