@@ -1947,7 +1947,7 @@ impl Integer {
             (Integer::Large(r1), Integer::Large(r2)) => Integer::from(r1.clone().gcd(r2)),
             (Integer::Single(r1), Integer::Double(r2))
             | (Integer::Double(r2), Integer::Single(r1)) => {
-                Integer::from_double(gcd_signed_i128(*r1 as i128, r2.get()) as i128)
+                Integer::from(gcd_signed_i128(*r1 as i128, r2.get()))
             }
             (Integer::Double(r1), Integer::Double(r2)) => {
                 let gcd = gcd_signed_i128(r1.get(), r2.get());
@@ -1984,8 +1984,11 @@ impl Integer {
                     )
                 }
             }
-            (Integer::Single(n1), Integer::Large(r2))
-            | (Integer::Large(r2), Integer::Single(n1)) => {
+            (Integer::Double(_) | Integer::Large(_), Integer::Single(_)) => {
+                let (g, t, s) = b.extended_gcd(self);
+                (g, s, t)
+            }
+            (Integer::Single(n1), Integer::Large(r2)) => {
                 let r1 = MultiPrecisionInteger::from(*n1);
                 let (g, s, t) = r1.extended_gcd(r2.clone(), MultiPrecisionInteger::default());
                 (Integer::from(g), Integer::from(s), Integer::from(t))
@@ -1996,11 +1999,10 @@ impl Integer {
                     .extended_gcd(r2.clone(), MultiPrecisionInteger::default());
                 (Integer::from(g), Integer::from(s), Integer::from(t))
             }
-            (Integer::Single(r1), Integer::Double(r2))
-            | (Integer::Double(r2), Integer::Single(r1)) => {
+            (Integer::Single(r1), Integer::Double(r2)) => {
                 let (gcd, t, s) = extended_gcd_i128(*r1 as i128, r2.get());
                 (
-                    Integer::from_double(gcd as i128),
+                    Integer::from(gcd),
                     Integer::from_double(t),
                     Integer::from_double(s),
                 )
@@ -4169,19 +4171,21 @@ pub fn extended_gcd(mut a: i64, mut b: i64) -> (u64, i64, i64) {
         }
     }
 
-    let mut s0 = 1;
-    let mut s1 = 0;
-    let mut t0 = 0;
-    let mut t1 = 1;
+    let (mut s0, mut s1, mut t0, mut t1): (i64, i64, i64, i64) = (1, 0, 0, 1);
 
     while b != 0 {
         let q = a / b;
         (a, b) = (b, a - q * b);
-        (s0, s1) = (s1, s0 - q * s1);
-        (t0, t1) = (t1, t0 - q * t1);
+        // the last update is not used and may overflow
+        (s0, s1) = (s1, s0.wrapping_sub(q.wrapping_mul(s1)));
+        (t0, t1) = (t1, t0.wrapping_sub(q.wrapping_mul(t1)));
     }
 
-    (a.unsigned_abs(), s0, t0)
+    if a < 0 {
+        (a.unsigned_abs(), -s0, -t0)
+    } else {
+        (a.unsigned_abs(), s0, t0)
+    }
 }
 
 /// Compute the extended GCD of two `i128` numbers.
@@ -4199,19 +4203,21 @@ pub fn extended_gcd_i128(mut a: i128, mut b: i128) -> (u128, i128, i128) {
         }
     }
 
-    let mut s0 = 1;
-    let mut s1 = 0;
-    let mut t0 = 0;
-    let mut t1 = 1;
+    let (mut s0, mut s1, mut t0, mut t1): (i128, i128, i128, i128) = (1, 0, 0, 1);
 
     while b != 0 {
         let q = a / b;
         (a, b) = (b, a - q * b);
-        (s0, s1) = (s1, s0 - q * s1);
-        (t0, t1) = (t1, t0 - q * t1);
+        // the last update is not used and may overflow
+        (s0, s1) = (s1, s0.wrapping_sub(q.wrapping_mul(s1)));
+        (t0, t1) = (t1, t0.wrapping_sub(q.wrapping_mul(t1)));
     }
 
-    (a.unsigned_abs(), s0, t0)
+    if a < 0 {
+        (a.unsigned_abs(), -s0, -t0)
+    } else {
+        (a.unsigned_abs(), s0, t0)
+    }
 }
 
 /// Compute the signed GCD of two `i64` numbers.
@@ -5819,6 +5825,73 @@ mod test {
         assert_eq!(g3, 1);
         assert_eq!(s3, -16);
         assert_eq!(t3, 11);
+
+        let numbers = [(2, 5), (2, 100), (2, 200)].map(|(b, e)| Integer::from(b).pow(e) * 21);
+        for a in &numbers {
+            for b in numbers.iter().map(|b| b + &Integer::from(6)) {
+                let (g, s, t) = a.extended_gcd(&b);
+                assert_eq!(g, a.gcd(&b));
+                assert_eq!(s * a + &(t * &b), g, "extended_gcd({a}, {b})");
+            }
+        }
+    }
+
+    /// The gcd is never negative, also for negative numbers and the smallest machine integers.
+    #[test]
+    fn extended_gcds_with_signs() {
+        let small = [0, 1, 2, 3, 6, 12, 18, 1 << 40, i64::MAX / 3, i64::MAX];
+        let small: Vec<i64> = small
+            .iter()
+            .flat_map(|&n| [n, -n])
+            .chain([i64::MIN, i64::MIN / 3, i64::MAX - 1])
+            .collect();
+        for &a in &small {
+            for &b in &small {
+                let (g, s, t) = extended_gcd(a, b);
+                assert_eq!(g, super::gcd_signed(a, b), "extended_gcd({a}, {b})");
+                let combination = s as i128 * a as i128 + t as i128 * b as i128;
+                assert_eq!(
+                    combination, g as i128,
+                    "extended_gcd({a}, {b}) = ({g}, {s}, {t})"
+                );
+            }
+        }
+
+        let large = [0, 1, 6, 18, 1 << 63, 3 << 100, i128::MAX - 1, i128::MAX];
+        let large: Vec<i128> = large
+            .iter()
+            .flat_map(|&n| [n, -n])
+            .chain([i128::MIN, i128::MIN / 3])
+            .chain(small.iter().map(|&n| n as i128))
+            .collect();
+        let gcd = |a: &Integer, b: &Integer| {
+            Integer::from(a.clone().to_multi_prec().gcd(&b.clone().to_multi_prec()))
+        };
+        for &a in &large {
+            for &b in &large {
+                let (g, s, t) = extended_gcd_i128(a, b);
+                let [a, b, s, t] = [a, b, s, t].map(Integer::from);
+                let g = Integer::from(g);
+                assert_eq!(g, gcd(&a, &b), "extended_gcd_i128({a}, {b})");
+                assert_eq!(s * &a + &(t * &b), g, "extended_gcd_i128({a}, {b})");
+            }
+        }
+
+        let integers: Vec<_> = large
+            .iter()
+            .map(|&n| Integer::from(n))
+            .chain([3, -3].map(|n| Integer::from(MultiPrecisionInteger::from(n) << 130usize)))
+            .chain([Integer::from(MultiPrecisionInteger::from(1) << 127usize)])
+            .collect();
+        for a in &integers {
+            for b in &integers {
+                let expected = gcd(a, b);
+                assert_eq!(a.gcd(b), expected, "gcd({a}, {b})");
+                let (g, s, t) = a.extended_gcd(b);
+                assert_eq!(g, expected, "extended_gcd({a}, {b})");
+                assert_eq!(s * a + &(t * b), g, "extended_gcd({a}, {b})");
+            }
+        }
     }
 
     #[cfg(feature = "bincode")]
