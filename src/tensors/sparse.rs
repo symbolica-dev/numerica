@@ -641,6 +641,29 @@ impl<F: Ring> SparseMatrix<F> {
         &self.row_ptrs
     }
 
+    /// Borrow the CSR arrays as `(values, row_ptrs, col_idcs)`.
+    ///
+    /// Row `i` occupies the range `row_ptrs[i]..row_ptrs[i + 1]` in both
+    /// `values` and `col_idcs`.
+    pub fn as_csr(&self) -> (&[F::Element], &[usize], &[u32]) {
+        (&self.values, &self.row_ptrs, &self.col_idcs)
+    }
+
+    /// Consume the matrix and return its CSR vectors as `(values, row_ptrs, col_idcs)`.
+    ///
+    /// The vectors are moved without copying, in the order expected by
+    /// [`Self::from_csr`]. The dimensions and field are discarded.
+    pub fn into_csr(self) -> (Vec<F::Element>, Vec<usize>, Vec<u32>) {
+        (self.values, self.row_ptrs, self.col_idcs)
+    }
+
+    /// Consume the matrix and return its values in CSR order without copying.
+    ///
+    /// Use this when the row pointers and column indices are already known.
+    pub fn into_values(self) -> Vec<F::Element> {
+        self.values
+    }
+
     /// Multiply the scalar `e` to each entry of the matrix
     pub fn mul_scalar(&self, el: &F::Element) -> SparseMatrix<F> {
         let mut ret = SparseMatrix {
@@ -1778,6 +1801,15 @@ impl<F: Field> SparseRowReducer<F> {
         &self.pivots
     }
 
+    /// Consume the reducer and return the current U matrix and its pivot map.
+    ///
+    /// If `pivots[j] = Some(i)`, row `i` of U has its pivot in column `j`.
+    /// Both U and the pivot map are moved without copying or reordering rows.
+    /// The L matrix and scratch space are discarded.
+    pub fn into_u_and_pivots(self) -> (SparseMatrix<F>, Vec<Option<u32>>) {
+        (self.u, self.pivots)
+    }
+
     /// Adds a new row to the system and processes it in the next forward solving step.
     ///
     /// # Parameters
@@ -2656,6 +2688,44 @@ mod tests {
         matrix::Matrix,
         sparse::{LuLMode, SparseMatrix, SparseMatrixError, SparseRowReducer, SparseVector},
     };
+
+    #[test]
+    fn csr_access_preserves_the_original_buffers() {
+        let matrix = SparseMatrix::from_csr(
+            3,
+            4,
+            vec![2.into(), 0.into(), 5.into()],
+            vec![0, 2, 2, 3],
+            vec![0, 3, 1],
+            Q,
+        );
+        let (values, rows, cols) = matrix.as_csr();
+        assert_eq!(rows, &[0, 2, 2, 3]);
+        assert_eq!(cols, &[0, 3, 1]);
+        let ptrs = (values.as_ptr(), rows.as_ptr(), cols.as_ptr());
+
+        let (values, rows, cols) = matrix.into_csr();
+        assert_eq!((values.as_ptr(), rows.as_ptr(), cols.as_ptr()), ptrs);
+        let matrix = SparseMatrix::from_csr(3, 4, values, rows, cols, Q);
+        let values = matrix.into_values();
+        assert_eq!(values.as_ptr(), ptrs.0);
+        assert_eq!(values, [2, 0, 5]);
+    }
+
+    #[test]
+    fn into_u_and_pivots_preserves_row_order() {
+        let mut reducer = SparseRowReducer::new(4, Q, LuLMode::Full);
+        reducer.add_row(&[1.into(), 2.into()], &[2, 3]);
+        reducer.add_row(&[1.into(), 3.into()], &[0, 1]);
+        let values_ptr = reducer.u().values().as_ptr();
+        let pivots_ptr = reducer.pivots().as_ptr();
+
+        let (u, pivots) = reducer.into_u_and_pivots();
+        assert_eq!(u.values().as_ptr(), values_ptr);
+        assert_eq!(pivots.as_ptr(), pivots_ptr);
+        assert_eq!(pivots, [Some(1), None, Some(0), None]);
+        assert_eq!(u.col_idcs(), &[2, 3, 0, 1]);
+    }
 
     #[test]
     fn dense_to_sparse() {
