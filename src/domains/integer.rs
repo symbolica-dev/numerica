@@ -276,8 +276,7 @@ impl<Context> bincode::Decode<Context> for Integer {
             }
             2 | 3 => {
                 let b = Vec::<u8>::decode(decoder)?;
-                let val =
-                    mp_from_be_bytes(&b).map_err(|e| bincode::error::DecodeError::Other(e))?;
+                let val = mp_from_be_bytes(&b).map_err(bincode::error::DecodeError::Other)?;
                 Ok(Integer::Large(if variant == 3 { -val } else { val }))
             }
             _ => Err(bincode::error::DecodeError::OtherString(format!(
@@ -570,11 +569,9 @@ impl From<i128> for Integer {
 impl From<isize> for Integer {
     #[inline]
     fn from(value: isize) -> Self {
-        if usize::BITS == 32 {
+        if isize::BITS <= i64::BITS {
             Integer::Single(value as i64)
-        } else if usize::BITS == 64 {
-            Integer::Single(value as i64)
-        } else if usize::BITS == 128 {
+        } else if isize::BITS == i128::BITS {
             Integer::from(value as i128)
         } else {
             Integer::from(MultiPrecisionInteger::from(value))
@@ -1235,7 +1232,7 @@ impl Integer {
         // machine-sized integers. `is_prime` above is deterministic for u64,
         // so the composite-modulus requirement is guaranteed here.
         if let Some(c) = self.to_u64() {
-            return Zp64::new_non_prime(c).pollard_brent_rho().into();
+            return Zp64::new_non_prime(c).pollard_brent_rho();
         }
 
         if matches!(self, Integer::Double(_)) {
@@ -5568,6 +5565,10 @@ mod test {
     }
 
     #[test]
+    #[expect(
+        clippy::approx_constant,
+        reason = "PSLQ inputs are rounded to four decimal places"
+    )]
     fn pslq_small() {
         let result = Integer::solve_integer_relation(
             &[F64::from(-32.0177), F64::from(3.1416), F64::from(2.7183)],

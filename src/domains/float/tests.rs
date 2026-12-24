@@ -248,7 +248,7 @@ fn error_propagation() {
             + b.powf(&a)
     }
     let inputs = [a, b, c, d, e, f];
-    let [a, b, c, d, e, f] = inputs.clone();
+    let [a, b, c, d, e, f] = inputs;
     let r = expression(a, b, c, d, e, f);
     assert_eq!(*r.get_num(), 17293.219725825093);
     assert!(r.get_precision().unwrap() > 14.);

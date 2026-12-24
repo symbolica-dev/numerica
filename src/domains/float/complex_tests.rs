@@ -54,6 +54,10 @@ fn reciprocal_hyperbolic_functions_avoid_overflow() {
 fn complex_functions_against_independent_reference() {
     // Generated with mpmath at 800 decimal digits from the exact f64 inputs.
     // Each row contains sqrt, log, asinh, acosh, asin, acos and atanh.
+    #[expect(
+        clippy::approx_constant,
+        reason = "preserve the generated reference values"
+    )]
     let cases = [
         (
             (1e+200, 1e+200),
