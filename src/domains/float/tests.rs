@@ -924,6 +924,28 @@ fn powf_cost_follows_result_precision() {
     assert!(elapsed.as_secs_f64() < 1., "1.1^1000.3 took {elapsed:?}");
 }
 
+#[cfg(feature = "serde")]
+#[test]
+fn double_float_serde_checks_parts() {
+    let value = DoubleFloat::from_compensated_sum(1., 2f64.powi(-60));
+    let encoded = serde_json::to_string(&value).unwrap();
+    let decoded: DoubleFloat = serde_json::from_str(&encoded).unwrap();
+    assert_eq!(decoded, value);
+    assert!(serde_json::from_str::<DoubleFloat>("[1.0, 0.5]").is_err());
+}
+
+#[cfg(feature = "bincode")]
+#[test]
+fn double_float_bincode_checks_parts() {
+    let config = bincode::config::standard();
+    let value = DoubleFloat::from_compensated_sum(1., 2f64.powi(-60));
+    let encoded = bincode::encode_to_vec(value, config).unwrap();
+    let (decoded, _) = bincode::decode_from_slice::<DoubleFloat, _>(&encoded, config).unwrap();
+    assert_eq!(decoded, value);
+    let invalid = bincode::encode_to_vec([1.0_f64, 0.5], config).unwrap();
+    assert!(bincode::decode_from_slice::<DoubleFloat, _>(&invalid, config).is_err());
+}
+
 #[cfg(feature = "bincode")]
 #[test]
 fn bincode_export() {

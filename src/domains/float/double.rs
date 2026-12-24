@@ -47,11 +47,8 @@ impl<'de> serde::Deserialize<'de> for DoubleFloat {
         D: serde::Deserializer<'de>,
     {
         let [hi, lo] = <[f64; 2]>::deserialize(deserializer)?;
-        if hi + lo == hi || !hi.is_finite() {
-            Ok(DoubleFloat(unsafe { Df64::new_full(hi, lo) }))
-        } else {
-            Err(serde::de::Error::custom("invalid Df64 hi/lo pair"))
-        }
+        Self::from_checked_parts(hi, lo)
+            .ok_or_else(|| serde::de::Error::custom("invalid Df64 hi/lo pair"))
     }
 }
 
@@ -74,17 +71,19 @@ impl<Context> bincode::Decode<Context> for DoubleFloat {
     ) -> Result<Self, bincode::error::DecodeError> {
         let [hi, lo] = <[f64; 2]>::decode(decoder)?;
 
-        if hi + lo == hi || !hi.is_finite() {
-            return Ok(DoubleFloat(unsafe { Df64::new_full(hi, lo) }));
-        }
-
-        Err(bincode::error::DecodeError::Other(
+        Self::from_checked_parts(hi, lo).ok_or(bincode::error::DecodeError::Other(
             "Failed to decode DoubleFloat",
         ))
     }
 }
 
 impl DoubleFloat {
+    #[cfg(any(feature = "serde", feature = "bincode"))]
+    fn from_checked_parts(hi: f64, lo: f64) -> Option<Self> {
+        // Df64::new_full only checks this precondition in debug builds.
+        (hi + lo == hi || !hi.is_finite()).then(|| Self(Df64::new_full(hi, lo)))
+    }
+
     pub fn into_inner(self) -> Df64 {
         self.0
     }
