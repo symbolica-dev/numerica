@@ -5,7 +5,7 @@
 //! ```rust
 //! use numerica::tensors::sparse::{SparseMatrix};
 //! use numerica::domains::{
-//! 	integer::{IntegerRing, Integer},
+//!     integer::{IntegerRing, Integer},
 //!     rational::{FractionField}
 //! };
 //! let r = IntegerRing::new();
@@ -16,15 +16,12 @@
 use std::{
     cmp::Reverse,
     collections::{BinaryHeap, HashSet},
-    fmt::Display,
+    fmt::{Display, Write},
     ops::{Add, AddAssign, Mul, MulAssign, Neg, Sub, SubAssign},
     sync::Mutex,
 };
 
-use itertools::Itertools;
-
 use rand::Rng;
-
 use rayon::prelude::*;
 
 use crate::{
@@ -62,8 +59,8 @@ impl<F: Ring> SparseVector<F> {
         SparseVector {
             values: Vec::new(),
             idcs: Vec::new(),
-            len: len,
-            field: field,
+            len,
+            field,
         }
     }
 
@@ -170,18 +167,16 @@ impl<F: Ring> SparseVector<F> {
     ///
     /// Simply apply `SparseArray@@` to the output in MMA.
     pub fn fmt_mma(&self) -> String {
-        let vals = self
-            .idcs
-            .iter()
-            .zip(self.values.iter())
-            .map(|(idx, val)| {
-                //format each element as {idx,col}->val
-                let val_printer = RingPrinter::new(&self.field, &val);
-                format!("{{{},{}}}->{}", idx + 1, 1, val_printer)
-            })
-            .join(",");
-
-        format!("{{{{{}}},{{{},{}}}}}", vals, self.len, 1)
+        let mut out = String::from("{{");
+        for (i, (idx, val)) in self.idcs.iter().zip(&self.values).enumerate() {
+            if i != 0 {
+                out.push(',');
+            }
+            let val = RingPrinter::new(&self.field, val);
+            write!(out, "{{{},1}}->{val}", idx + 1).unwrap();
+        }
+        write!(out, "}},{{{},1}}}}", self.len).unwrap();
+        out
     }
 }
 
@@ -604,9 +599,9 @@ impl<F: Ring> SparseMatrix<F> {
             values: vec![field.one(); nrows as usize],
             col_idcs: (0..nrows).collect(),
             row_ptrs: (0..(nrows + 1) as usize).collect(),
-            nrows: nrows,
+            nrows,
             ncols: nrows,
-            field: field,
+            field,
         }
     }
 
@@ -938,21 +933,18 @@ impl<F: Ring> SparseMatrix<F> {
     /// assert_eq!(mat.fmt_mma(), "{{{1,1}->10,{1,3}->7,{2,2}->13},{2,3}}");
     ///  ```
     pub fn fmt_mma(&self) -> String {
-        let vals = self
-            .row_ptrs
-            .windows(2)
-            .enumerate() //iterate over rows (with index)
-            .flat_map(|(idx, pair)| {
-                //iterate over row entries
-                (pair[0]..pair[1]).map(move |i| {
-                    //format each element as {idx,col}->val
-                    let val = RingPrinter::new(&self.field, &self.values[i]);
-                    format!("{{{},{}}}->{}", idx + 1, self.col_idcs[i] + 1, val)
-                })
-            })
-            .join(",");
-        //format as {vals, {nrows, ncols}}
-        format!("{{{{{}}},{{{},{}}}}}", vals, self.nrows, self.ncols)
+        let mut out = String::from("{{");
+        for (row, pair) in self.row_ptrs.windows(2).enumerate() {
+            for i in pair[0]..pair[1] {
+                if i != 0 {
+                    out.push(',');
+                }
+                let val = RingPrinter::new(&self.field, &self.values[i]);
+                write!(out, "{{{},{}}}->{val}", row + 1, self.col_idcs[i] + 1).unwrap();
+            }
+        }
+        write!(out, "}},{{{},{}}}}}", self.nrows, self.ncols).unwrap();
+        out
     }
 
     /// Erase zeroes from the values vector.
@@ -1639,7 +1631,7 @@ impl<F: Field> SparseRowReducer<F> {
             scratch: Scratch::new(ncols, &field),
             l: SparseMatrix::new(0, 0, field),
             pivots: vec![None; ncols as usize],
-            mode: mode,
+            mode,
             retain_dependent_l: true,
         }
     }
@@ -1671,7 +1663,7 @@ impl<F: Field> SparseRowReducer<F> {
             u: SparseMatrix::new(0, mat.ncols(), mat.field().clone()),
             l: SparseMatrix::new(0, 0, mat.field().clone()),
             pivots: vec![None; mat.ncols() as usize],
-            mode: mode,
+            mode,
             retain_dependent_l: true,
             scratch: Scratch::new(mat.ncols(), mat.field()),
         };
@@ -1709,7 +1701,7 @@ impl<F: Field> SparseRowReducer<F> {
             u: SparseMatrix::new(0, mat.ncols(), mat.field().clone()),
             l: SparseMatrix::new(0, 0, mat.field().clone()),
             pivots: vec![None; mat.ncols() as usize],
-            mode: mode,
+            mode,
             retain_dependent_l: true,
             scratch: Scratch::new(mat.ncols(), mat.field()),
         };
@@ -1744,7 +1736,7 @@ impl<F: Field> SparseRowReducer<F> {
             u: SparseMatrix::new(0, mat.ncols(), mat.field().clone()),
             l: SparseMatrix::new(0, 0, mat.field().clone()),
             pivots: vec![None; mat.ncols() as usize],
-            mode: mode,
+            mode,
             retain_dependent_l: true,
             scratch: Scratch::new(mat.ncols(), mat.field()),
         };
@@ -1774,7 +1766,7 @@ impl<F: Field> SparseRowReducer<F> {
             u: SparseMatrix::new(0, mat.ncols(), mat.field().clone()),
             l: SparseMatrix::new(0, 0, mat.field().clone()),
             pivots: vec![None; mat.ncols() as usize],
-            mode: mode,
+            mode,
             retain_dependent_l: true,
             scratch: Scratch::new(mat.ncols(), mat.field()),
         };
@@ -2812,6 +2804,14 @@ mod tests {
     };
 
     #[test]
+    fn mma_format_handles_empty_entries_and_rows() {
+        assert_eq!(SparseVector::new(4, Q).fmt_mma(), "{{},{4,1}}");
+        assert_eq!(SparseMatrix::new(2, 3, Q).fmt_mma(), "{{},{2,3}}");
+        let matrix = SparseMatrix::from_csr(3, 2, vec![5.into()], vec![0, 0, 1, 1], vec![1], Q);
+        assert_eq!(matrix.fmt_mma(), "{{{2,2}->5},{3,2}}");
+    }
+
+    #[test]
     fn csr_access_preserves_the_original_buffers() {
         let matrix = SparseMatrix::from_csr(
             3,
@@ -3177,13 +3177,10 @@ mod tests {
         //check serial vs. parallel result
         assert_eq!(res, res2);
 
-        match res {
-            Ok(value) => assert_eq!(
-                value.fmt_mma(),
-                "{{{1,1}->53/17,{2,1}->-1,{3,1}->-1/17,{4,1}->2,{5,1}->30/17},{5,1}}"
-            ),
-            Err(_) => assert!(false),
-        }
+        assert_eq!(
+            res.unwrap().fmt_mma(),
+            "{{{1,1}->53/17,{2,1}->-1,{3,1}->-1/17,{4,1}->2,{5,1}->30/17},{5,1}}"
+        );
     }
 
     #[test]

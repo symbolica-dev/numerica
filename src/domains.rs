@@ -27,7 +27,7 @@ use std::fmt::{Debug, Display, Error, Formatter};
 use std::hash::Hash;
 use std::ops::{Add, Deref, Div, Mul, RangeInclusive, Sub};
 
-use rand_core::RngCore;
+use rand::RngCore;
 
 use integer::{Integer, Z};
 
